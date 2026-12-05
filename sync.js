@@ -11,7 +11,7 @@ SY.q=(type,payload)=>{const q=syQ();q.push({opId:'op-'+Date.now().toString(36)+M
 SY.kick=()=>{clearTimeout(SY.kt);SY.kt=setTimeout(SY.sync,400);};
 SY.chip=m=>{let c=document.getElementById('syChip');if(!c){c=document.createElement('button');c.id='syChip';c.style.cssText='position:fixed;left:8px;bottom:72px;z-index:60;font:600 11px var(--font-sans,sans-serif);padding:3px 10px;border-radius:99px;border:1px solid var(--paper-line,#ccc);background:#fff;color:#333;opacity:.9;cursor:pointer';
   c.onclick=()=>{const f=ssGet('ss_failed',[]);if(!f.length)return alert(SY.lastProblem?'Syncing hit a problem and will retry on its own:\n'+SY.lastProblem:'Everything is in step with the server.');alert('These changes were refused by the server:\n\n'+f.map(x=>`${x.type} ${x.id}: ${x.error}`).join('\n')+'\n\nThe screens now show the server\'s version.');ssSet('ss_failed',[]);SY.chip();};document.body.append(c);}
- const n=syQ().length,f=ssGet('ss_failed',[]).length;c.textContent=(m||(f?`${f} refused, tap to see`:!navigator.onLine?`Offline${n?', '+n+' waiting':''}`:n?`${n} waiting to sync`:'Synced'))+' · s56';c.style.color=f?'#b3261e':'#333';c.classList.toggle('syncing',m==='Syncing...');c.hidden=!currentUser;};
+ const n=syQ().length,f=ssGet('ss_failed',[]).length;c.textContent=(m||(f?`${f} refused, tap to see`:!navigator.onLine?`Offline${n?', '+n+' waiting':''}`:n?`${n} waiting to sync`:'Synced'))+' · s58';c.style.color=f?'#b3261e':'#333';c.classList.toggle('syncing',m==='Syncing...');c.hidden=!currentUser;};
 
 /* ---- 1. Work out what changed, after every save ---- */
 SY.sids=()=>{const d=syDev(),u=()=>Math.random().toString(36).slice(2,6);let made=false;items.forEach(i=>{if(!i.sid){i.sid='I-'+d+'-'+i.id+'-'+u();made=true;}});debtors.forEach(x=>{if(!x.sid){x.sid='C-'+d+'-'+syNum(x.id)+'-'+u();made=true;}});expenses.forEach(e=>{if(!e.sid){e.sid='E-'+d+'-'+syNum(e.id)+'-'+u();made=true;}});
@@ -28,7 +28,10 @@ SY.diff=()=>{if(SY.merging||!currentUser||!syDev())return;SY.sids();const old=ss
  const draw=(l,sign)=>{const x=lineItem(l);if(!x||x.service)return;(x.bundle?x.bundle.map(c=>[c.itemId,c.qty*l.qty]):[[x.id,l.qty]]).forEach(([id,n])=>{delta[id]=(delta[id]||0)+sign*n;});};
  const newSales=sales.filter(s=>old.sales[s.id]===undefined),refunded=sales.filter(s=>old.sales[s.id]===false&&s.refunded);
  newSales.forEach(s=>s.lines.forEach(l=>draw(l,-1)));refunded.forEach(s=>s.lines.forEach(l=>draw(l,1)));
- debtors.forEach(d=>{const n=old.debtors[d.id];if(n===undefined)ops.push(['debtor.add',{customerId:d.sid,name:d.name,phone:d.phone||''}]);else (d.history||[]).slice(n).forEach(h=>{if(h.type==='payment'){h.pid=h.pid||('P-'+syDev()+'-'+Math.random().toString(36).slice(2,8));pidMade=true;ops.push(['debtor.payment',{customerId:d.sid,amount:h.amount,paymentId:h.pid}]);}});});
+ debtors.forEach(d=>{const n=old.debtors[d.id];if(n===undefined)ops.push(['debtor.add',{customerId:d.sid,name:d.name,phone:d.phone||'',notes:d.notes||''}]);
+  (d.history||[]).slice(n===undefined?0:n).forEach(h=>{
+   if(h.type==='payment'&&!h.atSale&&n!==undefined){h.pid=h.pid||('P-'+syDev()+'-'+Math.random().toString(36).slice(2,8));pidMade=true;ops.push(['debtor.payment',{customerId:d.sid,amount:h.amount,paymentId:h.pid}]);}   // a part payment taken at the till travels with its sale
+   else if(h.type==='sale'&&!h.saleId){h.cid=h.cid||('CH-'+syDev()+'-'+Math.random().toString(36).slice(2,8));pidMade=true;ops.push(['debtor.charge',{customerId:d.sid,amount:h.amount,note:h.note||'Added by hand',chargeId:h.cid}]);}});});   // a debt added by hand
  {const del=ssGet('ss_del',[]);if(del.length){del.forEach(sid=>ops.push(['item.setActive',{itemId:sid,active:false}]));ssSet('ss_del',[]);}}
              items.forEach(i=>{const o=old.items[i.id];
   if(currentUser.role==='admin'&&i.photo&&String(i.photo).startsWith('data:')&&(!o||o.ph!==syPh(i)))photos.push({itemId:i.sid,dataUrl:i.photo});
@@ -40,11 +43,11 @@ SY.diff=()=>{if(SY.merging||!currentUser||!syDev())return;SY.sids();const old=ss
    if(un<0)SY.adjBatch=SY.adj[i.id];
    if(un>0)ops.push(['stock.in',{itemId:i.sid,qty:un,supplier:i.supplier||'',batch:i.trackBatches?newBatch(i,o):undefined}]);else if(un<0){ops.push(['stock.out',{itemId:i.sid,qty:-un,reason:'Adjustment',direction:'OUT',note:'Changed in the app',batch:i.trackBatches&&SY.adj[i.id]?{code:SY.adj[i.id]}:undefined}]);delete SY.adj[i.id];}}});
  newSales.forEach(s=>{const c=s.payment==='Credit'?debtors.find(d=>String(d.name).toLowerCase()===String(s.customer||'').toLowerCase().trim()):null,dc=s.discount;
-  ops.push(['sale.create',{saleId:s.id,lines:s.lines.map(l=>({itemId:(lineItem(l)||{}).sid,qty:l.qty})),payment:s.payment,customerId:c?c.sid:undefined,voucher:dc&&dc.voucher||undefined,saleTs:(s.backdated&&currentUser.role==='admin')?s.backTs:undefined,backdateReason:(s.backdated&&currentUser.role==='admin')?s.backReason:undefined,
+  ops.push(['sale.create',{saleId:s.id,lines:s.lines.map(l=>({itemId:(lineItem(l)||{}).sid,qty:l.qty})),payment:s.payment,customerId:c?c.sid:undefined,paidNow:s.paidNow>0?{amount:s.paidNow,method:s.paidVia||'Cash'}:undefined,voucher:dc&&dc.voucher||undefined,saleTs:(s.backdated&&currentUser.role==='admin')?s.backTs:undefined,backdateReason:(s.backdated&&currentUser.role==='admin')?s.backReason:undefined,
    discount:dc&&!dc.voucher&&currentUser.role==='admin'?{amount:dc.amount,reason:dc.reason||'Admin discount'}:undefined,
    discountRequest:(s.discountStatus==='Pending'&&s.pendingDiscount)?{amount:s.pendingDiscount.amount,reason:s.pendingDiscount.reason||''}:undefined}]);});
  refunded.forEach(s=>ops.push(['sale.void',{saleId:s.id,reason:'Refunded in the app'}]));
- expenses.forEach(e=>{if(!(e.id in old.expenses))ops.push(['expense.add',{expenseId:e.sid,date:e.isoDate,category:e.category,amount:e.amount,notes:e.note||''}]);});
+ expenses.forEach(e=>{if(!(e.id in old.expenses))ops.push(['expense.add',{expenseId:e.sid,date:e.isoDate,category:e.category,amount:e.amount,notes:e.note||'',paidBy:e.payBy||'Cash'}]);});
  Object.keys(old.expenses).forEach(id=>{if(!expenses.some(e=>String(e.id)===id))ops.push(['expense.reverse',{expenseId:old.expenses[id],reversalId:'R-'+old.expenses[id]+'-'+Date.now().toString(36),reason:'Deleted in the app'}]);});
 if(currentUser.role==='admin'){const lm=now.logoMark;if(lm&&lm!==(old.logoMark||''))photos.push({itemId:'LOGO',dataUrl:settings.logo,logo:true});
   else if(!lm&&old.logoMark&&settings.logoVer!=='none'){settings.logoVer='none';settings.logoHave='none';persistSettings();now.settings=SY.blob();}}
@@ -80,22 +83,22 @@ SY.sync=async()=>{if(SY.busy||!navigator.onLine||!currentUser||(SS.lic&&SS.lic.l
 SY.relogin=()=>{if(SY.rl||!currentUser)return;SY.rl=true;setTimeout(()=>{SY.rl=false;},8000);
  alert('Please sign in again. Your sign-in has expired, or your password or access was changed. Anything not yet sent is safe on this phone and will sync after you sign in.');logout();};
 SY.fixSale=(o,r)=>{const s=sales.find(x=>x.id===o.payload.saleId);if(s&&r&&+s.total!==+r.total){SY.merging=true;s.subtotal=r.subtotal-r.discount;s.vatAmount=r.vat;s.total=r.total;persistSales();ssSet('ss_snap',SY.shape());SY.merging=false;}};
-SY.pull=async()=>{const fresh=ssGet('ss_pullv',null)!=='4';if(fresh)ssSet('ss_audit',[]);   /* one full re-pull so anything missed earlier comes back */
+SY.pull=async()=>{const fresh=ssGet('ss_pullv',null)!=='5';if(fresh)ssSet('ss_audit',[]);   /* one full re-pull so anything missed earlier comes back */
  const p=await SS.api('pull',{token:currentUser.token,since:fresh?null:ssGet('ss_since',null)});if(p.me&&p.me.perms){currentUser.perms=p.me.perms;const cu=users.find(x=>x.id===currentUser.id);if(cu)cu.perms=p.me.perms;persistUsers();applyRoleLocks();}
  const ep=String((p.settings&&p.settings.DataEpoch)||'0'),mine=ssGet('ss_epoch',null);if(mine===null)ssSet('ss_epoch',ep);else if(mine!==ep){SY.wipeLocal(ep);return SY.pull();}   // the admin reset the data: start clean too
 clearTimeout(SY.dt);SY.diff();if(syQ().length)return;
  const lostPay=fresh?SY.lostPayments(p):[];
  const before=JSON.stringify([items,debtors,sales.length,expenses,activityLog.length]);SY.merging=true;
- try{SY.mSettings(p.settings);SY.mItems(p.items,p.batches);SY.mDebtors(p.debtors);SY.mLedger(p.debtorLedger||[]);SY.mSales(p);if(p.expenses)SY.mExp(p.expenses);if(p.auditLog&&currentUser.role==='admin')SY.mAudit(p.auditLog);
-  persistItems();persistDebtors();persistSales();persistExpenses();persistLog();ssSet('ss_snap',SY.shape());ssSet('ss_since',p.serverTime);ssSet('ss_pullv','4');SY.lastProblem=null;}finally{SY.merging=false;}
+ try{SY.mSettings(p.settings);SY.mItems(p.items,p.batches);SY.mDebtors(p.debtors);SY.mLedger(p.debtorLedger||[]);SY.mSales(p);if(p.expenses)SY.mExp(p.expenses);if(p.auditLog&&currentUser.role==='admin')SY.mAudit(p.auditLog);if(p.movements&&currentUser.role==='admin')SY.mMov(p.movements);
+  persistItems();persistDebtors();persistSales();persistExpenses();persistLog();ssSet('ss_snap',SY.shape());ssSet('ss_since',p.serverTime);ssSet('ss_pullv','5');SY.lastProblem=null;}finally{SY.merging=false;}
  if(fresh)SY.recover(p,lostPay);
  if(currentUser.role==='admin'&&p.settings&&String(Number(p.settings.VatRate)||0)!==String(Number(settings.vatRate)||0)){SY.q('settings.update',{changes:{VatRate:String(Number(settings.vatRate)||0)}});setTimeout(SY.kick,1500);}   // an admin whose VAT was set before this fix sends it to the server once
  SY.verify();await SY.fetchPhotos();populateCategoryFilters();const typing=/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName||'');if(before!==JSON.stringify([items,debtors,sales.length,expenses,activityLog.length])&&!typing)renderAll();};
 /* Customer payments recorded on this phone that the server has no record of. Worked out before the server's ledger replaces the phone's copy.
    A payment with an ID is matched by that ID. An older one without an ID is matched by amount, and given an ID so it can never be recorded twice. */
 SY.lostPayments=p=>{const out=[];try{const by={},known=new Set((p.debtors||[]).map(x=>x.CustomerID));let made=false;
- (p.debtorLedger||[]).forEach(r=>{if(r.Type==='PAYMENT'||r.Type==='DISCOUNT')(by[r.CustomerID]=by[r.CustomerID]||[]).push({id:r.EntryID,a:+r.Amount});});   // older copies stored approved discounts as payments, so they are matched too
- debtors.forEach(d=>{if(!d.sid||!known.has(d.sid))return;const srv=(by[d.sid]||[]).slice(),pays=(d.history||[]).filter(h=>h.type==='payment');
+ (p.debtorLedger||[]).forEach(r=>{if((r.Type==='PAYMENT'&&!r.LinkedSaleID)||r.Type==='DISCOUNT')(by[r.CustomerID]=by[r.CustomerID]||[]).push({id:r.EntryID,a:+r.Amount});});   // older copies stored approved discounts as payments, so they are matched too
+ debtors.forEach(d=>{if(!d.sid||!known.has(d.sid))return;const srv=(by[d.sid]||[]).slice(),pays=(d.history||[]).filter(h=>h.type==='payment'&&!h.atSale);
   pays.filter(h=>h.pid).forEach(h=>{const i=srv.findIndex(x=>x.id===h.pid);if(i>=0)srv.splice(i,1);else out.push({sid:d.sid,amount:+h.amount,date:h.date,pid:h.pid});});
   pays.filter(h=>!h.pid).forEach(h=>{const i=srv.findIndex(x=>x.a===+h.amount);if(i>=0)srv.splice(i,1);else if(+h.amount>0){h.pid='P-'+syDev()+'-'+Math.random().toString(36).slice(2,8);made=true;out.push({sid:d.sid,amount:+h.amount,date:h.date,pid:h.pid});}});});
  if(made){const m=SY.merging;SY.merging=true;try{persistDebtors();}finally{SY.merging=m;}}
@@ -111,7 +114,7 @@ SY.resend=(list,custMissing)=>{const rs=ssGet('ss_rs',{}),li=l=>items.find(i=>i.
  list.forEach(s=>{rs[s.id]=(rs[s.id]||0)+1;const c=s.payment==='Credit'?debtors.find(d=>String(d.name).toLowerCase()===String(s.customer||'').toLowerCase().trim()):null;let dc=s.discount;
   if(dc&&dc.voucher&&!vOK(dc.voucher)){s.pendingDiscount={amount:dc.amount,reason:dc.reason||''};s.discountStatus='Pending';s.discount=null;dc=null;asRequest++;}   // approval has expired: the sale goes in at full price and waits for the admin, like any discount request
   if(c&&c.sid&&custMissing(c.sid)&&!addedC.has(c.sid)){SY.qAt('debtor.add',{customerId:c.sid,name:c.name,phone:c.phone||''},SY.when(s));addedC.add(c.sid);}
-  SY.qAt('sale.create',{saleId:s.id,lines:s.lines.map(l=>({itemId:(li(l)||{}).sid,qty:l.qty})),payment:s.payment,customerId:c?c.sid:undefined,voucher:dc&&dc.voucher||undefined,
+  SY.qAt('sale.create',{saleId:s.id,lines:s.lines.map(l=>({itemId:(li(l)||{}).sid,qty:l.qty})),payment:s.payment,customerId:c?c.sid:undefined,paidNow:s.paidNow>0?{amount:s.paidNow,method:s.paidVia||'Cash'}:undefined,voucher:dc&&dc.voucher||undefined,
    discount:dc&&!dc.voucher&&currentUser.role==='admin'?{amount:dc.amount,reason:dc.reason||'Admin discount'}:undefined,
    discountRequest:(s.discountStatus==='Pending'&&s.pendingDiscount)?{amount:s.pendingDiscount.amount,reason:s.pendingDiscount.reason||''}:undefined},SY.when(s));});
  ssSet('ss_rs',rs);
@@ -122,7 +125,7 @@ SY.recover=(p,lostPay)=>{try{const onServer=new Set((p.sales||[]).map(x=>x.SaleI
  const lost=sales.filter(s=>String(s.id).startsWith(pre)&&!onServer.has(s.id)&&!queued.has(s.id)&&!s.refunded&&s.lines&&s.lines.length);
  const r=SY.resend(lost,sid=>!haveCust.has(sid));let ex=0;
  const pays=(lostPay||[]).filter(x=>x&&x.amount>0);pays.forEach(x=>SY.qAt('debtor.payment',{customerId:x.sid,amount:x.amount,paymentId:x.pid},SY.noon(x.date)));
- if(p.expenses){const have=new Set(p.expenses.map(x=>x.ExpenseID));expenses.filter(e=>e.sid&&!have.has(e.sid)).forEach(e=>{SY.qAt('expense.add',{expenseId:e.sid,date:e.isoDate,category:e.category,amount:e.amount,notes:e.note||''},SY.noon(e.isoDate));ex++;});}
+ if(p.expenses){const have=new Set(p.expenses.map(x=>x.ExpenseID));expenses.filter(e=>e.sid&&!have.has(e.sid)).forEach(e=>{SY.qAt('expense.add',{expenseId:e.sid,date:e.isoDate,category:e.category,amount:e.amount,notes:e.note||'',paidBy:e.payBy||'Cash'},SY.noon(e.isoDate));ex++;});}
  if(r.n||pays.length||ex){SY.kick();const bits=[];if(r.n)bits.push(r.n+' sale(s)'+(r.asRequest?' ('+r.asRequest+' with a discount that now waits for admin approval)':''));if(pays.length)bits.push(pays.length+' customer payment(s)');if(ex)bits.push(ex+' expense(s)');
   setTimeout(()=>alert('These had not reached the server and are being sent now: '+bits.join(', ')+'.'),300);}
  }catch(e){console.warn('Recover problem:',e);}};
@@ -136,7 +139,7 @@ SY.verify=async()=>{if(SY.vbusy||!currentUser||!navigator.onLine||syQ().length)r
   const r=SY.resend(mine.filter(s=>miss.has(s.id)),sid=>mc.has(sid));
   if(r.n)setTimeout(()=>alert(r.n+' sale(s) on this phone had not reached the server. They are being sent again.'),300);
  }catch(e){console.warn('Check problem:',e);}finally{SY.vbusy=false;}};
-SY.wipeLocal=ep=>{SY.merging=true;try{items=[];sales=[];debtors=[];expenses=[];persistItems();persistSales();persistDebtors();persistExpenses();ssSet('ss_q',[]);ssSet('ss_failed',[]);ssSet('ss_ledger',[]);ssSet('ss_since',null);ssSet('ss_snap',null);ssSet('ss_epoch',String(ep));}finally{SY.merging=false;}populateCategoryFilters();renderAll();SY.chip();};
+SY.wipeLocal=ep=>{SY.merging=true;try{items=[];sales=[];debtors=[];expenses=[];persistItems();persistSales();persistDebtors();persistExpenses();ssSet('ss_q',[]);ssSet('ss_failed',[]);ssSet('ss_ledger',[]);ssSet('ss_mov',[]);ssSet('ss_since',null);ssSet('ss_snap',null);ssSet('ss_epoch',String(ep));}finally{SY.merging=false;}populateCategoryFilters();renderAll();SY.chip();};
 SY.fetchPhotos=async()=>{if(settings.logoWant){const w=settings.logoWant;if(w==='none'){settings.logo=window.SS_LOGO;settings.logoHave='none';settings.logoWant=null;}
   else{try{const d=await SS.api('photo.get',{token:currentUser.token,itemIds:['LOGO']}),p=d.photos.LOGO;if(p){settings.logo=p.dataUrl;settings.logoHave=p.version;}settings.logoWant=null;}catch(e){}}
   SY.merging=true;try{persistSettings();ssSet('ss_snap',SY.shape());updateBrandMark();}finally{SY.merging=false;}}
@@ -154,24 +157,27 @@ SY.mItems=(list,batches)=>{const by={};items.forEach(i=>{if(i.sid)by[i.sid]=i;})
   L.forEach(e=>{const take=Math.min(Math.max(e.qty,0),used);used-=take;e.qty-=take;});i.batches=L.filter(e=>e.qty>0);}else i.batches=i.trackBatches?[]:null;});
  items=items.filter(i=>!i.sid||seen.has(i.sid));};
 SY.mLedger=rows=>{const all=ssGet('ss_ledger',[]),have=new Set(all.map(r=>r.EntryID));rows.forEach(r=>{if(!have.has(r.EntryID))all.push(r);});ssSet('ss_ledger',all);const by={};all.forEach(r=>{(by[r.CustomerID]=by[r.CustomerID]||[]).push(r);});
- debtors.forEach(d=>{const L=by[d.sid];if(!L)return;d.history=L.filter(r=>r.Type!=='VOID').sort((a,b)=>a.Timestamp<b.Timestamp?-1:1).map(r=>({date:String(r.Timestamp).slice(0,10),type:r.Type==='SALE'?'sale':r.Type==='DISCOUNT'?'discount':'payment',amount:+r.Amount,saleId:r.LinkedSaleID||undefined,pid:r.Type==='PAYMENT'?r.EntryID:undefined}));});};
+ debtors.forEach(d=>{const L=by[d.sid];if(!L)return;d.history=L.filter(r=>r.Type!=='VOID').sort((a,b)=>a.Timestamp<b.Timestamp?-1:1).map(r=>({date:String(r.Timestamp).slice(0,10),type:r.Type==='SALE'?'sale':r.Type==='DISCOUNT'?'discount':'payment',amount:+r.Amount,saleId:r.LinkedSaleID||undefined,pid:r.Type==='PAYMENT'?r.EntryID:undefined,cid:(r.Type==='SALE'&&!r.LinkedSaleID)?r.EntryID:undefined,atSale:r.Type==='PAYMENT'&&!!r.LinkedSaleID,note:r.Notes&&r.Type==='SALE'?String(r.Notes):undefined,by:r.LoggedBy||undefined}));});};
+SY.mMov=rows=>{const all=ssGet('ss_mov',[]),have=new Set(all.map(r=>r.MovementID));
+ rows.forEach(r=>{if(have.has(r.MovementID))return;have.add(r.MovementID);all.push({MovementID:r.MovementID,Timestamp:String(r.Timestamp),ItemID:r.ItemID,Type:r.Type,Quantity:+r.Quantity,Reason:r.Reason||'',Branch:r.Branch||'',ToBranch:r.ToBranch||'',Party:r.Party||'',StaffID:r.StaffID||'',StaffName:r.StaffName||'',LinkedSaleID:r.LinkedSaleID||''});});
+ all.sort((a,b)=>a.Timestamp<b.Timestamp?-1:1);ssSet('ss_mov',all.slice(-3000));};
 SY.mSettings=s=>{const raw=s&&s.AppSettingsJSON;if(!raw||raw===SY.blob())return;let o;try{o=JSON.parse(raw);}catch(e){return;}
  const keep=settings.logo;Object.assign(settings,o.s);if(!o.s.logo)settings.logo=keep||window.SS_LOGO;if(Array.isArray(o.branches)&&o.branches.length)branches=o.branches;
  if(!('receiptTpl' in o.s))delete settings.receiptTpl;   // switching back to the standard receipt must reach every phone
  if(o.s.logoVer&&o.s.logoVer!==settings.logoHave)settings.logoWant=o.s.logoVer;
  persistSettings();persistBranches();applyBrandColors();updateBrandMark();};
 SY.mDebtors=list=>{const by={};debtors.forEach(d=>{if(d.sid)by[d.sid]=d;});let n=Math.max(0,...debtors.map(d=>syNum(d.id)));
- list.forEach(x=>{let d=by[x.CustomerID];if(!d){d={id:'CU-'+String(++n).padStart(3,'0'),sid:x.CustomerID,history:[]};debtors.push(d);}d.name=String(x.Name??'');d.phone=String(x.Phone||'');d.balance=+x.Balance||0;});};
+ list.forEach(x=>{let d=by[x.CustomerID];if(!d){d={id:'CU-'+String(++n).padStart(3,'0'),sid:x.CustomerID,history:[]};debtors.push(d);}d.name=String(x.Name??'');d.phone=String(x.Phone||'');d.notes=String(x.Notes||'');d.balance=+x.Balance||0;});};
 SY.mSales=p=>{const lines={},cust={},dn={};debtors.forEach(d=>{if(d.sid)cust[d.sid]=d.name;});p.saleItems.forEach(l=>{(lines[l.SaleID]=lines[l.SaleID]||[]).push({name:l.ItemName,qty:+l.Quantity,price:+l.UnitPrice,itemId:(items.find(i=>i.sid===l.ItemID)||{}).id,cost:(l.UnitCost===undefined||l.UnitCost==='')?null:+l.UnitCost});});
  const day=todayIso();
- p.sales.forEach(x=>{const have=sales.find(s=>s.id===x.SaleID);if(have){if(!(have.lines&&have.lines.length)&&lines[x.SaleID])have.lines=lines[x.SaleID];return;}const d=new Date(x.Timestamp),iso=localIso(d);
+ p.sales.forEach(x=>{const have=sales.find(s=>s.id===x.SaleID);if(have){if(!(have.lines&&have.lines.length)&&lines[x.SaleID])have.lines=lines[x.SaleID];if(!have.paidNow&&+x.PaidNow>0){have.paidNow=+x.PaidNow;have.paidVia=String(x.PaidVia||'');}return;}const d=new Date(x.Timestamp),iso=localIso(d);
   sales.push({id:x.SaleID,date:iso===day?'Today':d.toLocaleDateString('en-NG',{weekday:'short'}),isoDate:iso,time:d.toLocaleTimeString('en-NG',{hour:'2-digit',minute:'2-digit'}),staff:`${x.StaffName} (${x.StaffID})`,payment:x.PaymentMethod,
-   subtotal:+x.Subtotal-+x.DiscountAmount,vatRate:+(p.settings.VatRate||0),vatAmount:+x.VatAmount,total:+x.TotalAmount,customer:cust[x.CustomerID]||'',refunded:false,
+   subtotal:+x.Subtotal-+x.DiscountAmount,vatRate:+(p.settings.VatRate||0),vatAmount:+x.VatAmount,total:+x.TotalAmount,customer:cust[x.CustomerID]||'',refunded:false,paidNow:+x.PaidNow||0,paidVia:String(x.PaidVia||''),
    discount:+x.DiscountAmount>0?{amount:+x.DiscountAmount,reason:x.DiscountReason,authorizedBy:x.DiscountAuthorizedBy}:null,lines:lines[x.SaleID]||[]});});
  p.voids.forEach(v=>{const s=sales.find(x=>x.id===v.SaleID);if(s)s.refunded=true;});};
 SY.mExp=list=>{let n=Math.max(0,...expenses.map(e=>syNum(e.id)));
  list.forEach(x=>{if(x.ReversesExpenseID){expenses=expenses.filter(e=>e.sid!==x.ReversesExpenseID);return;}if(expenses.some(e=>e.sid===x.ExpenseID))return;
-  expenses.push({id:'EX-'+String(++n).padStart(3,'0'),sid:x.ExpenseID,category:x.Category,amount:+x.Amount,isoDate:normDate(x.Date)||x.Date,loggedBy:(users.find(z=>z.id===x.LoggedBy)?users.find(z=>z.id===x.LoggedBy).name+' ('+x.LoggedBy+')':x.LoggedBy),note:x.Notes});});};
+  expenses.push({id:'EX-'+String(++n).padStart(3,'0'),sid:x.ExpenseID,category:x.Category,payBy:String(x.PaidBy||'Cash'),amount:+x.Amount,isoDate:normDate(x.Date)||x.Date,loggedBy:(users.find(z=>z.id===x.LoggedBy)?users.find(z=>z.id===x.LoggedBy).name+' ('+x.LoggedBy+')':x.LoggedBy),note:x.Notes});});};
 SY.mAudit=rows=>{const all=ssGet('ss_audit',[]).concat(rows.map(r=>({t:r.Timestamp,u:`${r.StaffName} (${r.StaffID})`,r:r.RoleAtTime==='owner'?'admin':(r.RoleAtTime||'—'),a:r.Action+(r.NewValue!==''&&r.OldValue!==''?` (${r.OldValue} to ${r.NewValue})`:r.NewValue!==''?` (${r.NewValue})`:'')+(r.Details?': '+r.Details:'')}))).slice(-600);
  ssSet('ss_audit',all);activityLog=all.slice().sort((a,b)=>a.t<b.t?-1:1).map(x=>({time:new Date(x.t).toLocaleString('en-NG',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'short'}),user:x.u,role:x.r,action:x.a}));};
 
