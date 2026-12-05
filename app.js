@@ -85,7 +85,9 @@ function normDate(v){   // any common date format to 2026-12-31, or null if it c
     if(mo<1||mo>12||d<1||d>31) return null; return y+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0'); }
   const t = Date.parse(v); return isNaN(t) ? null : localIso(new Date(t));
 }
-function cashOutToday(){ return expenses.filter(e=>e.isoDate===todayIso()).reduce((s,e)=>s+(+e.amount||0),0); }
+// Only expenses paid in cash come out of the till. Transfer and POS expenses do not.
+function cashOutToday(){ return expenses.filter(e=>e.isoDate===todayIso() && (!e.payBy || e.payBy==='Cash')).reduce((s,e)=>s+(+e.amount||0),0); }
+function expensesTodayTotal(){ return expenses.filter(e=>e.isoDate===todayIso()).reduce((s,e)=>s+(+e.amount||0),0); }
 function naira(n){ return '₦' + Number(n||0).toLocaleString('en-NG'); }
 
 /* ---- XSS-safe escaping for any user-supplied text going into innerHTML ---- */
@@ -857,11 +859,14 @@ function renderCart(){
   const rawSubtotal = cart.reduce((s,c)=>s+c.price*c.qty,0);
   const discountAmount = appliedDiscount ? Math.min(appliedDiscount.amount, rawSubtotal) : 0;
   document.getElementById('cartTotal').textContent = naira(rawSubtotal - discountAmount);
-  document.getElementById('completeSaleBtn').disabled = cart.length===0;   if(typeof updatePartNote==='function') updatePartNote();
+  document.getElementById('completeSaleBtn').disabled = cart.length===0;
+  if(typeof updatePartNote==='function') updatePartNote();
 }
 document.getElementById('payMethods').addEventListener('change', e=>{
   document.querySelectorAll('#payMethods label').forEach(l=>l.classList.toggle('checked', l.querySelector('input').checked));
-  document.getElementById('creditNameRow').style.display = (e.target.value==='Credit'||e.target.value==='Part') ? 'block' : 'none';   document.getElementById('partPayRow').style.display = e.target.value==='Part' ? 'block' : 'none';   if(typeof updatePartNote==='function') updatePartNote();
+  document.getElementById('creditNameRow').style.display = (e.target.value==='Credit'||e.target.value==='Part') ? 'block' : 'none';
+  document.getElementById('partPayRow').style.display = e.target.value==='Part' ? 'block' : 'none';
+  if(typeof updatePartNote==='function') updatePartNote();
 });
 let lastSale = null;
 let appliedDiscount = null; // { amount, reason, authorizedBy, requestedBy }
@@ -911,7 +916,9 @@ function clearDiscount(){
 let pendingDiscountRequest = null;
 
 function completeSale(){
-  let payment = document.querySelector('#payMethods input:checked').value;   const wasPart = payment==='Part'; let partPaid = 0, partVia = 'Cash';   if(wasPart){ partPaid = Number(document.getElementById('partPaid').value)||0; partVia = document.getElementById('partVia').value||'Cash'; payment = 'Credit'; }
+  let payment = document.querySelector('#payMethods input:checked').value;
+  const wasPart = payment==='Part'; let partPaid = 0, partVia = 'Cash';
+  if(wasPart){ partPaid = Number(document.getElementById('partPaid').value)||0; partVia = document.getElementById('partVia').value||'Cash'; payment = 'Credit'; }
   const customer = document.getElementById('creditName').value;
   if(payment==='Credit' && !customer.trim()){ alert('Enter the customer name for a credit sale.'); return; }
   // Re-check stock at the moment of completion, not just when items were added to
@@ -933,7 +940,9 @@ function completeSale(){
   const subtotal = rawSubtotal - discountAmount;
   const vatRate = Number(settings.vatRate)||0;
   const vatAmount = Math.round(subtotal*vatRate/100);
-  const total = subtotal + vatAmount;   if(wasPart && !(partPaid>0)){ alert('Enter the amount the customer is paying now, or choose Credit if nothing is paid.'); return; }   if(partPaid>0 && partPaid>=total){ alert('The amount paid is not less than the total. Choose Cash, Transfer or POS for a full payment.'); return; }
+  const total = subtotal + vatAmount;
+  if(wasPart && !(partPaid>0)){ alert('Enter the amount the customer is paying now, or choose Credit if nothing is paid.'); return; }
+  if(partPaid>0 && partPaid>=total){ alert('The amount paid is not less than the total. Choose Cash, Transfer or POS for a full payment.'); return; }
   cart.forEach(c=>{
     const item = items.find(i=>i.id===c.id);
     if(item.bundle){
@@ -954,7 +963,8 @@ function completeSale(){
   if(payment==='Credit' && customer){
     const debtor = findOrCreateDebtor(customer);
     debtor.balance += total;
-    debtor.history.push({date: todayIso(), type:'sale', amount: total, saleId: id});     if(partPaid>0){ debtor.balance -= partPaid; debtor.history.push({date: todayIso(), type:'payment', amount: partPaid, saleId: id, atSale: true}); }
+    debtor.history.push({date: todayIso(), type:'sale', amount: total, saleId: id});
+    if(partPaid>0){ debtor.balance -= partPaid; debtor.history.push({date: todayIso(), type:'payment', amount: partPaid, saleId: id, atSale: true}); }
     persistDebtors();
   }
   logActivity(`Registered sale ${id} (${naira(total)}, ${payment})${discountAmount?` with ${naira(discountAmount)} discount`:''}`);
@@ -978,7 +988,8 @@ function receiptDate(s){ const iso = s && s.isoDate; if(!iso) return (s && s.dat
     ${discountRow}
     ${vatRow}
     <div class="rtotal"><span>TOTAL</span><span>${naira(sale.total)}</span></div>
-    <div class="rmeta" style="margin-top:6px;"><span>Payment</span><span>${esc(sale.payment)}</span></div>     ${sale.paidNow>0?`<div class="rmeta"><span>Paid now (${esc(sale.paidVia)})</span><span>${naira(sale.paidNow)}</span></div><div class="rmeta"><span>Balance owed</span><span>${naira(sale.total-sale.paidNow)}</span></div>`:''}
+    <div class="rmeta" style="margin-top:6px;"><span>Payment</span><span>${esc(sale.payment)}</span></div>
+    ${sale.paidNow>0?`<div class="rmeta"><span>Paid now (${esc(sale.paidVia)})</span><span>${naira(sale.paidNow)}</span></div><div class="rmeta"><span>Balance owed</span><span>${naira(sale.total-sale.paidNow)}</span></div>`:''}
     <div class="rfoot">${esc(settings.footer)}<br><span style="opacity:0.6;">Paper: ${esc(settings.paper)}</span></div>`;
   document.getElementById('receiptOverlay').classList.add('active');
 }
@@ -1016,6 +1027,7 @@ function buildEscPos(sale){
   if(sale.vatAmount){ text(`Subtotal: ${naira(sale.subtotal)}\n`); text(`VAT (${sale.vatRate}%): ${naira(sale.vatAmount)}\n`); }
   push(0x1B,0x45,0x01); text(`TOTAL: ${naira(sale.total)}\n`); push(0x1B,0x45,0x00);
   text(`Payment: ${sale.payment}\n`);
+  if(sale.paidNow>0){ text(`Paid now (${sale.paidVia}): ${naira(sale.paidNow)}\n`); text(`Balance owed: ${naira(sale.total-sale.paidNow)}\n`); }
   push(0x1B,0x61,0x01); text(`\n${settings.footer}\n\n\n`);
   push(0x1D,0x56,0x01); // partial cut (ignored by printers that can't cut)
   const total = chunks.reduce((n,c)=>n+c.length,0);
@@ -1186,6 +1198,7 @@ function renderReports(){
   if(role()!=='admin') return;
   const range = getSelectedRange();
   const rangeSales = sales.filter(s=>inRange(s,range) && !s.refunded);
+  if(typeof renderStockReport==='function') renderStockReport(range);
   let revenue=0, grossProfit=0, vatTotal=0, unknownLines=0;
   rangeSales.forEach(s=>{ const f=saleFigures(s); revenue+=f.revenue; grossProfit+=f.profit; vatTotal+=(+s.vatAmount||0); unknownLines+=f.unknown; });
   const expensesInRange = expenses.filter(e=>e.isoDate>=range.from && e.isoDate<=range.to).reduce((s,e)=>s+e.amount,0);
@@ -1241,7 +1254,7 @@ function refundSale(id){
   if(!confirm(`Refund ${sale.id} (${naira(sale.total)}) and return these items to stock?`)) return;
   sale.lines.forEach(l=>{ const item = (l.itemId!=null && items.find(i=>i.id===l.itemId)) || items.find(i=>i.name===l.name); if(!item || item.service) return; if(item.bundle){ item.bundle.forEach(c=>{ const ci=items.find(i=>i.id===c.itemId); if(ci) ci.stock += c.qty*l.qty; }); } else item.stock += l.qty; });
   sale.refunded = true;
-  if(sale.payment==='Credit' && sale.customer){ const cd = debtors.find(x=>String(x.name).toLowerCase()===String(sale.customer).toLowerCase().trim()); if(cd){ cd.balance = Math.max(0, cd.balance - sale.total); persistDebtors(); } }
+  if(sale.payment==='Credit' && sale.customer){ const cd = debtors.find(x=>String(x.name).toLowerCase()===String(sale.customer).toLowerCase().trim()); if(cd){ cd.balance = Math.max(0, cd.balance - (sale.total - (sale.paidNow||0))); persistDebtors(); } }
   persistItems(); persistSales();
   logActivity(`Refunded sale ${sale.id} (${naira(sale.total)}) — items returned to stock`);
   renderAll();
@@ -1341,7 +1354,7 @@ function submitExpense(){
   const isoDate = document.getElementById('newExpenseDate').value || todayIso();
   const note = document.getElementById('newExpenseNote').value.trim();
   if(!amount || amount<=0){ alert('Enter a valid amount.'); return; }
-  expenses.push({ id:'EX-'+String(Math.max(0,...expenses.map(e=>+String(e.id).replace(/\D/g,'')||0))+1).padStart(3,'0'), category, amount, isoDate, loggedBy: `${currentUser.name} (${currentUser.id})`, note });
+  expenses.push({ id:'EX-'+String(Math.max(0,...expenses.map(e=>+String(e.id).replace(/\D/g,'')||0))+1).padStart(3,'0'), category, amount, isoDate, loggedBy: `${currentUser.name} (${currentUser.id})`, note, payBy: (document.getElementById('newExpensePayBy')||{}).value || 'Cash' });
   persistExpenses();
   logActivity(`Logged expense: ${category} — ${naira(amount)}`);
   document.getElementById('newExpenseAmount').value=''; document.getElementById('newExpenseNote').value='';
@@ -1350,7 +1363,7 @@ function submitExpense(){
 function renderExpenses(){
   if(!can('expenses')) return;
   document.getElementById('expensesBody').innerHTML = expenses.slice().reverse().map(e=>`
-    <tr><td>${esc(e.isoDate)}</td><td>${esc(e.category)}</td><td class="mono">${naira(e.amount)}</td><td>${esc(e.loggedBy)}</td><td>${esc(e.note||'—')}</td>
+    <tr><td>${esc(e.isoDate)}</td><td>${esc(e.category)}</td><td class="mono">${naira(e.amount)}</td><td>${esc(e.loggedBy)}</td><td>${esc(e.note||'—')}${(e.payBy && e.payBy!=='Cash') ? ` <small style="color:var(--muted)">(paid by ${esc(e.payBy)})</small>` : ''}</td>
     <td>${role()==='admin' ? `<button class="btn sm ghost" onclick="deleteExpense('${e.id}')">Delete</button>` : ''}</td></tr>`).join('')
     || `<tr><td colspan="6" style="color:var(--muted);">${t('noExpensesYet')}</td></tr>`;
 }
@@ -1372,19 +1385,19 @@ function renderCloseDay(){
   if(role()!=='admin') return;
   const today = sales.filter(s=>s.isoDate===todayIso() && !s.refunded);
   const total = today.reduce((s,x)=>s+x.total,0);
-  const cashTotal = today.filter(s=>s.payment==='Cash').reduce((s,x)=>s+x.total,0);
+  const cashTotal = today.reduce((s,x)=>s+(x.payment==='Cash' ? x.total : (x.payment==='Credit' && x.paidVia==='Cash' ? (+x.paidNow||0) : 0)),0);
   const lowStock = items.filter(i=>!i.service&&!i.bundle&&i.stock<=i.reorder).length;
   document.getElementById('closeCards').innerHTML = `
     <div class="card"><div class="k">${t('cardTotalSalesToday')}</div><div class="v">${naira(total)}</div></div>
     <div class="card"><div class="k">${t('cardCashSalesToday')}</div><div class="v good">${naira(cashTotal)}</div></div>
-    <div class="card"><div class="k">Expenses Today</div><div class="v alert">${naira(cashOutToday())}</div></div>
+    <div class="card"><div class="k">Expenses Today</div><div class="v alert">${naira(expensesTodayTotal())}</div></div>
     <div class="card"><div class="k">${t('cardLowStockItems')}</div><div class="v ${lowStock?'alert':'good'}">${lowStock}</div></div>`;
   const cashOut = cashOutToday(), expectedCash = cashTotal - cashOut;
-  document.getElementById('expectedCashNote').textContent = cashOut>0 ? `Expected cash in till: ${naira(cashTotal)} cash sales minus ${naira(cashOut)} expenses paid today = ${naira(expectedCash)}` : `Expected cash in till from today's Cash sales: ${naira(cashTotal)}`;
+  document.getElementById('expectedCashNote').textContent = cashOut>0 ? `Expected cash in till: ${naira(cashTotal)} cash sales minus ${naira(cashOut)} cash expenses paid today = ${naira(expectedCash)}` : `Expected cash in till from today's Cash sales: ${naira(cashTotal)}`;
   let expList = document.getElementById('closeExpList');
   if(!expList){ expList = document.createElement('div'); expList.id = 'closeExpList'; expList.style.cssText = 'margin:8px 0;font-size:13px;'; document.getElementById('expectedCashNote').insertAdjacentElement('afterend', expList); }
   const todayExp = expenses.filter(e=>e.isoDate===todayIso());
-  expList.innerHTML = todayExp.length ? '<b>Expenses paid today</b><br>' + todayExp.map(e=>`• ${esc(e.category)}${e.note?' — '+esc(e.note):''}: ${naira(e.amount)} <small style="color:var(--muted)">(${esc(e.loggedBy)})</small>`).join('<br>') : '';
+  expList.innerHTML = todayExp.length ? '<b>Expenses paid today</b><br>' + todayExp.map(e=>`• ${esc(e.category)}${e.note?' — '+esc(e.note):''}: ${naira(e.amount)} <small style="color:var(--muted)">(${esc(e.loggedBy)}, ${esc(e.payBy||'Cash')})</small>`).join('<br>') : '';
   window._expectedCash = expectedCash;
   updateCashDiff();
 }
@@ -1430,7 +1443,7 @@ function shareReportWa(){ window.open(`https://wa.me/?text=${encodeURIComponent(
 function printCloseDay(){
   const today = sales.filter(s=>s.isoDate===todayIso() && !s.refunded);
   const total = today.reduce((s,x)=>s+x.total,0);
-  const cashTotal = today.filter(s=>s.payment==='Cash').reduce((s,x)=>s+x.total,0);
+  const cashTotal = today.reduce((s,x)=>s+(x.payment==='Cash' ? x.total : (x.payment==='Credit' && x.paidVia==='Cash' ? (+x.paidNow||0) : 0)),0);
   const counted = Number(document.getElementById('countedCash').value)||0;
   const lowStockCount = items.filter(i=>!i.service&&!i.bundle&&i.stock<=i.reorder).length;
   showPrintableReport('Close-Day Report', `${todayIso()} · ${today.length} transactions`,
@@ -1438,7 +1451,8 @@ function printCloseDay(){
     [
       ['Total sales today', naira(total)],
       ['Cash sales today', naira(cashTotal)],
-      ['Expenses paid today', naira(cashOutToday())],
+      ['Cash expenses paid today', naira(cashOutToday())],
+      ['Expenses not paid in cash', naira(expensesTodayTotal()-cashOutToday())],
       ...expenses.filter(e=>e.isoDate===todayIso()).map(e=>['– '+esc(e.category)+(e.note?' — '+esc(e.note):''), naira(e.amount)]),
       ['Expected cash in till', naira(cashTotal-cashOutToday())],
       ['Cash counted in till', counted ? naira(counted) : '—'],
