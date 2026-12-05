@@ -857,11 +857,11 @@ function renderCart(){
   const rawSubtotal = cart.reduce((s,c)=>s+c.price*c.qty,0);
   const discountAmount = appliedDiscount ? Math.min(appliedDiscount.amount, rawSubtotal) : 0;
   document.getElementById('cartTotal').textContent = naira(rawSubtotal - discountAmount);
-  document.getElementById('completeSaleBtn').disabled = cart.length===0;
+  document.getElementById('completeSaleBtn').disabled = cart.length===0;   if(typeof updatePartNote==='function') updatePartNote();
 }
 document.getElementById('payMethods').addEventListener('change', e=>{
   document.querySelectorAll('#payMethods label').forEach(l=>l.classList.toggle('checked', l.querySelector('input').checked));
-  document.getElementById('creditNameRow').style.display = e.target.value==='Credit' ? 'block' : 'none';
+  document.getElementById('creditNameRow').style.display = (e.target.value==='Credit'||e.target.value==='Part') ? 'block' : 'none';   document.getElementById('partPayRow').style.display = e.target.value==='Part' ? 'block' : 'none';   if(typeof updatePartNote==='function') updatePartNote();
 });
 let lastSale = null;
 let appliedDiscount = null; // { amount, reason, authorizedBy, requestedBy }
@@ -911,7 +911,7 @@ function clearDiscount(){
 let pendingDiscountRequest = null;
 
 function completeSale(){
-  const payment = document.querySelector('#payMethods input:checked').value;
+  let payment = document.querySelector('#payMethods input:checked').value;   const wasPart = payment==='Part'; let partPaid = 0, partVia = 'Cash';   if(wasPart){ partPaid = Number(document.getElementById('partPaid').value)||0; partVia = document.getElementById('partVia').value||'Cash'; payment = 'Credit'; }
   const customer = document.getElementById('creditName').value;
   if(payment==='Credit' && !customer.trim()){ alert('Enter the customer name for a credit sale.'); return; }
   // Re-check stock at the moment of completion, not just when items were added to
@@ -933,7 +933,7 @@ function completeSale(){
   const subtotal = rawSubtotal - discountAmount;
   const vatRate = Number(settings.vatRate)||0;
   const vatAmount = Math.round(subtotal*vatRate/100);
-  const total = subtotal + vatAmount;
+  const total = subtotal + vatAmount;   if(wasPart && !(partPaid>0)){ alert('Enter the amount the customer is paying now, or choose Credit if nothing is paid.'); return; }   if(partPaid>0 && partPaid>=total){ alert('The amount paid is not less than the total. Choose Cash, Transfer or POS for a full payment.'); return; }
   cart.forEach(c=>{
     const item = items.find(i=>i.id===c.id);
     if(item.bundle){
@@ -947,25 +947,25 @@ function completeSale(){
   persistItems();
   const id = (window.SALE_PREFIX||'A')+'-'+nextSaleNo();
   const timeStr = new Date().toLocaleTimeString('en-NG',{hour:'2-digit',minute:'2-digit'});
-  const record = { id, date:'Today', isoDate: todayIso(), time: timeStr, staff: `${currentUser.name} (${currentUser.id})`, payment, subtotal, vatRate, vatAmount, total, customer, refunded:false,
+  const record = { id, date:'Today', isoDate: todayIso(), time: timeStr, staff: `${currentUser.name} (${currentUser.id})`, payment, subtotal, vatRate, vatAmount, total, customer, refunded:false, paidNow: partPaid>0?partPaid:0, paidVia: partPaid>0?partVia:'',
     discount: appliedDiscount ? { amount: discountAmount, reason: appliedDiscount.reason, authorizedBy: appliedDiscount.authorizedBy, voucher: appliedDiscount.voucher } : null,
     lines: cart.map(c=>({name:c.name, qty:c.qty, price:c.price, itemId:c.id, cost:unitCostOf(items.find(i=>i.id===c.id))})) };
   sales.push(record); persistSales();
   if(payment==='Credit' && customer){
     const debtor = findOrCreateDebtor(customer);
     debtor.balance += total;
-    debtor.history.push({date: todayIso(), type:'sale', amount: total, saleId: id});
+    debtor.history.push({date: todayIso(), type:'sale', amount: total, saleId: id});     if(partPaid>0){ debtor.balance -= partPaid; debtor.history.push({date: todayIso(), type:'payment', amount: partPaid, saleId: id, atSale: true}); }
     persistDebtors();
   }
   logActivity(`Registered sale ${id} (${naira(total)}, ${payment})${discountAmount?` with ${naira(discountAmount)} discount`:''}`);
   lastSale = record;
   showReceipt(record);
-  cart = []; document.getElementById('creditName').value=''; clearDiscount(); renderCart();
+  cart = []; document.getElementById('creditName').value=''; document.getElementById('partPaid').value=''; clearDiscount(); renderCart();
 }
 
 /* ================= Receipt ================= */
 function receiptDate(s){ const iso = s && s.isoDate; if(!iso) return (s && s.date) || ''; const d = new Date(iso+'T12:00:00'); return isNaN(d) ? iso : d.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}); } function showReceipt(sale){
-  const pend = sale.discountStatus==='Pending';   const stampHtml = pend ? `<div class="stamp credit">DISCOUNT PENDING</div>` : sale.refunded ? `<div class="stamp credit">REFUNDED</div>` : sale.payment==='Credit' ? `<div class="stamp credit">ON CREDIT</div>` : `<div class="stamp">PAID</div>`;
+  const pend = sale.discountStatus==='Pending';   const stampHtml = pend ? `<div class="stamp credit">DISCOUNT PENDING</div>` : sale.refunded ? `<div class="stamp credit">REFUNDED</div>` : sale.payment==='Credit' ? `<div class="stamp credit">${sale.paidNow>0?'PART PAID':'ON CREDIT'}</div>` : `<div class="stamp">PAID</div>`;
   const lines = sale.lines.map(l=>`<div class="rline"><span class="nm">${esc(l.name)}</span><span>${naira(l.qty*l.price)}</span></div><div class="rline qp"><span>${l.qty} × ${naira(l.price)}</span><span></span></div>`).join('');
   const vatRow = sale.vatAmount ? `<div class="rmeta"><span>Subtotal</span><span>${naira(sale.subtotal)}</span></div><div class="rmeta"><span>VAT (${sale.vatRate}%)</span><span>${naira(sale.vatAmount)}</span></div>` : '';
   const discountRow = pend && sale.pendingDiscount ? `<div class="rmeta" style="font-style:italic;"><span>Discount requested${sale.pendingDiscount.reason?` (${esc(sale.pendingDiscount.reason)})`:''}</span><span>${naira(sale.pendingDiscount.amount)}</span></div><div class="rmeta" style="font-size:11px;"><span>Waiting for admin approval. Amount above is the full price.</span><span></span></div>` : sale.discount ? `<div class="rmeta" style="color:var(--sage);"><span>Discount${sale.discount.reason?` (${esc(sale.discount.reason)})`:''}</span><span>−${naira(sale.discount.amount)}</span></div>` : '';
@@ -978,7 +978,7 @@ function receiptDate(s){ const iso = s && s.isoDate; if(!iso) return (s && s.dat
     ${discountRow}
     ${vatRow}
     <div class="rtotal"><span>TOTAL</span><span>${naira(sale.total)}</span></div>
-    <div class="rmeta" style="margin-top:6px;"><span>Payment</span><span>${esc(sale.payment)}</span></div>
+    <div class="rmeta" style="margin-top:6px;"><span>Payment</span><span>${esc(sale.payment)}</span></div>     ${sale.paidNow>0?`<div class="rmeta"><span>Paid now (${esc(sale.paidVia)})</span><span>${naira(sale.paidNow)}</span></div><div class="rmeta"><span>Balance owed</span><span>${naira(sale.total-sale.paidNow)}</span></div>`:''}
     <div class="rfoot">${esc(settings.footer)}<br><span style="opacity:0.6;">Paper: ${esc(settings.paper)}</span></div>`;
   document.getElementById('receiptOverlay').classList.add('active');
 }
