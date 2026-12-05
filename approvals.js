@@ -193,7 +193,7 @@ AP.renderLog = () => {
       : '<td colspan="3" style="color:var(--muted)">—</td>';
     return `<tr><td class="ap-c"${rs}><input type="checkbox" ${AP.sel.has(s.id) ? 'checked' : ''} ${s.refunded ? 'disabled' : ''} onchange="AP.pick('${esc(s.id)}',this.checked)"></td>`
       + `<td class="mono"${rs}>${esc(s.id)}</td><td${rs}>${esc(saleDay(s))} ${esc(s.time)}</td>${lineCells(L[0])}`
-      + `<td class="mono"${rs} style="text-align:right"${narrowed && shownTotal !== s.total ? ` title="Whole sale: ${naira(s.total)}"` : ''}>${naira(shownTotal)}</td><td${rs}>${esc(s.payment)}</td><td${rs}>${esc(s.staff)}</td><td${rs}>${act}</td></tr>`
+      + `<td class="mono"${rs} style="text-align:right"${narrowed && shownTotal !== s.total ? ` title="Whole sale: ${naira(s.total)}"` : ''}>${naira(shownTotal)}</td><td${rs}>${esc(s.payment)}${s.paidNow>0?` <small>(${naira(s.paidNow)} paid now, ${esc(s.paidVia)})</small>`:''}</td><td${rs}>${esc(s.staff)}</td><td${rs}>${act}</td></tr>`
       + L.slice(1).map(l => `<tr>${lineCells(l)}</tr>`).join('');
   }).join('') + (narrowed && list.length ? `<tr><td class="ap-c"></td><td colspan="5" style="text-align:right"><b>Total for ${esc([F.fb, F.fc].filter(Boolean).join(' · '))} (refunds left out)</b></td><td class="mono" style="text-align:right"><b>${naira(F.matchTotal)}</b></td><td colspan="3"></td></tr>` : '') || '<tr><td colspan="10" style="color:var(--muted);">No sales match.</td></tr>';
 };
